@@ -1,0 +1,558 @@
+<!DOCTYPE html><html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>WA-Style Chat Publik — 3 Page</title>
+  <link rel="icon" href="data:," />
+  <!-- Firebase v8 (stabil & ringan) -->
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-messaging.js"></script>  <style>
+    :root{
+      --wa-green:#075e54;   /* AppBar */
+      --wa-light:#25d366;   /* Accent */
+      --wa-bg:#ece5dd;      /* App background */
+      --wa-chat:#e5ddd5;    /* Chat area */
+      --me:#dcf8c6;         /* My bubble */
+      --other:#fff;         /* Other bubble */
+      --text:#111;          /* Default text */
+    }
+    *{ box-sizing:border-box }
+    html,body{ height:100%; }
+    body{
+      margin:0; background:var(--wa-bg); color:var(--text); font-family: system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji";
+      overflow:hidden;
+    }
+    /* App Shell */
+    .app{ height:100%; display:grid; grid-template-rows:auto 1fr; }
+    .appbar{
+      background:var(--wa-green); color:#fff; padding:12px 16px; display:flex; align-items:center; gap:12px; box-shadow:0 2px 10px rgba(0,0,0,.12);
+      position:relative; z-index:5;
+    }
+    .brand{ font-weight:700; letter-spacing:.3px; }
+    .tabs{ margin-left:auto; display:flex; gap:8px; }
+    .tabbtn{ background:transparent; border:0; color:#e9f5f0; padding:8px 12px; border-radius:999px; cursor:pointer; font-weight:600; opacity:.85 }
+    .tabbtn.active{ background:#0b7b6f; color:#fff; opacity:1 }
+
+    /* Pages container (3 page) */
+    .pages{ position:relative; height:100%; overflow:hidden; }
+    .page{ position:absolute; inset:0; padding:0; display:none; }
+    .page.active{ display:block; }
+
+    /* WA card layout */
+    .phone{
+      width:min(900px, 100%); height:100%; margin:0 auto; display:grid; grid-template-rows:auto 1fr auto; background:linear-gradient(#d1e8e2, #c9dbd6 120px, var(--wa-bg) 120px);
+    }
+    .pagebar{ background:transparent; padding:16px; display:flex; align-items:center; justify-content:space-between; }
+
+    /* Panels */
+    .panel{ height:100%; padding:12px 16px 16px; }
+    .card{
+      background:rgba(255,255,255,.9); backdrop-filter: blur(6px);
+      border-radius:24px; box-shadow:0 10px 30px rgba(0,0,0,.08);
+      padding:24px; margin:auto; max-width:720px;
+      animation:fadeUp .45s ease both;
+    }
+
+    /* Inputs / Buttons */
+    .row{ display:flex; gap:12px; }
+    .col{ display:flex; flex-direction:column; gap:8px; }
+    input[type="text"]{
+      width:100%; padding:12px 14px; border-radius:14px; border:1px solid #cdd9d4; background:#fff; outline:none; font-size:16px;
+    }
+    .btn{
+      background:var(--wa-green); color:#fff; border:0; padding:12px 16px; border-radius:14px; cursor:pointer; font-weight:700; letter-spacing:.2px; box-shadow:0 6px 18px rgba(7,94,84,.2); transition:transform .15s ease, filter .15s ease;
+    }
+    .btn:hover{ filter:brightness(1.05) }
+    .btn:active{ transform:translateY(1px) }
+    .btn-outline{ background:transparent; border:2px solid #0b7b6f; color:#0b7b6f }
+
+    /* Chat area */
+    .chat{ display:grid; grid-template-rows:auto auto 1fr auto; height:100%; }
+    .chat-header{ display:flex; align-items:center; gap:12px; padding:10px 12px; border-bottom:1px solid #e6ece9; background:#f7fbfa; border-top-left-radius:20px; border-top-right-radius:20px; }
+    .chat-title{ font-weight:700 }
+    .chat-body{ background:var(--wa-chat); overflow:auto; padding:14px 12px; display:flex; flex-direction:column; gap:10px; }
+    .chat-footer{ background:#f7fbfa; border-top:1px solid #e6ece9; padding:10px; border-bottom-left-radius:20px; border-bottom-right-radius:20px; }
+
+    .bubble{
+      max-width:78%; padding:8px 12px; border-radius:10px; position:relative; line-height:1.35; box-shadow:0 2px 0 rgba(0,0,0,.03);
+      animation: slideIn .25s ease both;
+    }
+    .me{ align-self:flex-end; background:var(--me); border-top-right-radius:4px; }
+    .other{ align-self:flex-start; background:var(--other); border-top-left-radius:4px; }
+    .meta{ font-size:11px; opacity:.6; margin-top:4px; display:flex; gap:6px; align-items:center; justify-content:flex-end }
+    .reply{ border-left:3px solid rgba(0,0,0,.15); padding-left:8px; margin-bottom:6px; font-size:13px; opacity:.8; }
+    .actions{ font-size:12px; opacity:.75; display:flex; gap:10px; margin-top:6px; }
+    .actions a{ color:#0b7b6f; text-decoration:none; font-weight:700; cursor:pointer }
+
+    /* Composer */
+    .composer{ display:flex; gap:8px; align-items:center; }
+    .composer input{ flex:1 }
+
+    /* Private tab header */
+    .subtabs{ display:flex; gap:8px; margin-bottom:8px; }
+    .subtab{ padding:6px 10px; border-radius:999px; border:1px solid #cfe3de; background:#f7fbfa; cursor:pointer; font-weight:700; }
+    .subtab.active{ background:#0b7b6f; color:#fff; border-color:#0b7b6f }
+
+    /* Slide pages */
+    .slide-enter{ transform:translateX(40px); opacity:0 }
+    .slide-enter.active{ transform:translateX(0); opacity:1; transition:.35s ease }
+    .slide-exit{ transform:translateX(0); opacity:1 }
+    .slide-exit.hidden{ transform:translateX(-40px); opacity:0; transition:.35s ease }
+
+    /* Keyframes */
+    @keyframes fadeUp{ from{ transform:translateY(16px); opacity:0 } to{ transform:translateY(0); opacity:1 } }
+    @keyframes slideIn{ from{ transform:translateY(6px); opacity:0 } to{ transform:translateY(0); opacity:1 } }
+
+    /* Utility */
+    .hidden{ display:none !important }
+    .mt8{ margin-top:8px }
+    .mt12{ margin-top:12px }
+    .mt16{ margin-top:16px }
+    .grow{ flex:1 }
+    .center{ display:flex; justify-content:center; align-items:center }
+
+    /* ======= EXTRA: Look & feel mirip mockup ======= */
+    .login-wrap{ display:flex; flex-direction:column; gap:14px; align-items:center }
+    .pill{ width:100%; max-width:360px; padding:16px 18px; border-radius:18px; border:2px solid #e3ebe8; background:#fff; font-size:18px; text-transform:uppercase; letter-spacing:.8px; font-weight:800; text-align:center; color:#606b67 }
+    .pill::placeholder{ color:#95a29d }
+    .btn-lg{ width:100%; max-width:360px; padding:14px 18px; font-size:18px; border-radius:18px }
+
+    /* list user ala chat list */
+    .peopleBar{ display:flex; gap:12px; padding:8px 4px 0; overflow:auto }
+    .avatar{ width:44px; height:44px; border-radius:999px; background:#cfe3de; display:inline-flex; justify-content:center; align-items:center; font-weight:800; color:#0b7b6f }
+    .dmList{ margin-top:10px; background:#fff; border-radius:16px; border:1px solid #e6ece9; overflow:auto; max-height:35vh }
+    .dmItem{ display:flex; align-items:center; gap:12px; padding:10px 12px; border-bottom:1px solid #eff4f2; cursor:pointer }
+    .dmItem:last-child{ border-bottom:0 }
+    .dmName{ font-weight:700 }
+    .dmPreview{ font-size:12px; opacity:.75 }
+  </style></head>
+<body>
+  <div class="app">
+    <div class="appbar">
+      <div class="brand">WhatsApp-Style — Chat Publik</div>
+      <div class="tabs">
+        <button class="tabbtn active" id="tab-intro"   onclick="gotoPage(1)">Intro</button>
+        <button class="tabbtn"        id="tab-reg"     onclick="gotoPage(2)">Pendaftaran</button>
+        <button class="tabbtn"        id="tab-chat"    onclick="gotoPage(3)">Chat</button>
+      </div>
+    </div><div class="pages">
+  <!-- PAGE 1 — INTRO -->
+  <section id="page1" class="page active slide-enter">
+    <div class="phone">
+      <div class="pagebar"></div>
+      <div class="panel center">
+        <div class="card" style="text-align:center">
+          <h1 style="margin:0 0 6px">Selamat Datang 👋</h1>
+          <p style="margin:0 0 18px">Ini adalah website <b>Chat Publik & Private</b> bergaya WhatsApp, dibuat oleh <b>Edo</b>. Kirim pesan realtime, balas, edit, hapus, dan DM privat — semua dalam 1 halaman.</p>
+          <div class="row" style="justify-content:center">
+            <button class="btn" onclick="gotoPage(2)">LANJUT</button>
+            <button class="btn btn-outline" onclick="gotoPage(3)">Langsung ke Chat</button>
+          </div>
+        </div>
+      </div>
+      <div class="pagebar"></div>
+    </div>
+  </section>
+
+  <!-- PAGE 2 — REGISTER (mirip mockup: username & nama panggilan besar) -->
+  <section id="page2" class="page">
+    <div class="phone">
+      <div class="pagebar"></div>
+      <div class="panel center">
+        <div class="card" style="width:min(520px,100%);text-align:center">
+          <h2 style="margin:0 0 18px">Login Your Account</h2>
+          <div class="login-wrap">
+            <input id="username" class="pill" type="text" placeholder="USERNAME" />
+            <input id="nickname" class="pill" type="text" placeholder="NAMA PANGGILAN" />
+            <button class="btn btn-lg" onclick="registerUser()">Login</button>
+          </div>
+          <div class="mt12" style="font-size:12px;opacity:.7">Data akan tersimpan di perangkat (localStorage)</div>
+        </div>
+      </div>
+      <div class="pagebar"></div>
+    </div>
+  </section>
+
+  <!-- PAGE 3 — CHAT (Publik + Private) -->
+  <section id="page3" class="page">
+    <div class="phone">
+      <div class="pagebar"></div>
+      <div class="panel">
+
+        <!-- Sub Tabs -->
+        <div class="subtabs">
+          <button id="sub-public" class="subtab active" onclick="switchRoom('public')">Publik</button>
+          <button id="sub-private" class="subtab" onclick="switchRoom('private')">Private</button>
+        </div>
+
+        <!-- PUBLIC CHAT -->
+        <div id="publicChat" class="chat">
+          <div class="chat-header">
+            <div class="chat-title">Ruang Publik</div>
+            <div class="grow"></div>
+            <small id="meLabel" style="opacity:.7"></small>
+          </div>
+          <div class="peopleBar" id="storiesBar"></div>
+          <div id="publicList" class="chat-body"></div>
+          <div class="chat-footer">
+            <div id="replyBar" class="hidden" style="font-size:13px; opacity:.85; margin-bottom:8px; border-left:3px solid #bbb; padding-left:8px"></div>
+            <div class="composer">
+              <input id="publicInput" type="text" placeholder="Tulis pesan..." onkeydown="if(event.key==='Enter') sendPublic()" />
+              <button class="btn" onclick="sendPublic()">Kirim</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- PRIVATE CHAT -->
+        <div id="privateChat" class="chat hidden">
+          <div class="chat-header">
+            <div class="chat-title">Direct Message</div>
+            <div class="grow"></div>
+            <button class="subtab" onclick="switchRoom('public')">Kembali ke Publik</button>
+          </div>
+          <div class="peopleBar" id="dmPeople"></div>
+          <div class="dmList" id="dmList"></div>
+          <div id="privateList" class="chat-body"></div>
+          <div class="chat-footer">
+            <div class="composer">
+              <input id="privateInput" type="text" placeholder="Tulis pesan private..." onkeydown="if(event.key==='Enter') sendPrivate()" />
+              <button class="btn" onclick="sendPrivate()">Kirim</button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+      <div class="pagebar"></div>
+    </div>
+  </section>
+</div>
+
+  </div>  <script>
+    // ============================
+    // Firebase Config (JANGAN DIUBAH)
+    // ============================
+    const firebaseConfig = {
+      apiKey: "AIzaSyB_1FfccKqXdet00LJyYLY7K4FenvgerhU",
+      authDomain: "webku-bf4dd.firebaseapp.com",
+      databaseURL: "https://webku-bf4dd-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "webku-bf4dd",
+      storageBucket: "webku-bf4dd.appspot.com", // bentuk umum storageBucket
+      messagingSenderId: "873622953345",
+      appId: "1:873622953345:web:50b0dcfc58b27b9b1c5c80",
+      measurementId: "G-30ZPKLVZYE"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+    let messaging = null;
+    try { messaging = firebase.messaging(); } catch(e){ /* optional */ }
+
+    // ============================
+    // App State
+    // ============================
+    let me = null; // { username, nickname }
+    let publicRef = null;
+    let privateRef = null;
+    let usersRef = db.ref('users');
+
+    let replyTo = null; // { key, nickname, text }
+    let currentDM = null; // username target
+
+    // LocalStorage helpers
+    const LS_KEY = 'wa_user';
+    function saveMe(){ try{ localStorage.setItem(LS_KEY, JSON.stringify(me)); }catch(e){} }
+    function loadMe(){ try{ const s = localStorage.getItem(LS_KEY); return s? JSON.parse(s): null; }catch(e){ return null } }
+    function clearMe(){ try{ localStorage.removeItem(LS_KEY); }catch(e){} }
+
+    // ============================
+    // Helpers
+    // ============================
+    const el = id => document.getElementById(id);
+    function fmtTime(ts){ const d=new Date(ts); return d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}); }
+    function threadId(a,b){ return [a,b].sort().join('_'); }
+
+    function notify(title, body){
+      try{
+        if(!('Notification' in window)) return;
+        if(Notification.permission === 'granted'){
+          new Notification(title, { body });
+        } else if(Notification.permission !== 'denied') {
+          Notification.requestPermission().then(p=>{ if(p==='granted') new Notification(title, { body }); });
+        }
+      }catch(e){ console.warn('Notif error', e); }
+    }
+
+    // ============================
+    // Navigation (3 Page) + animasi slide
+    // ============================
+    let currentPage = 1;
+    function activateTab(idx){
+      ['tab-intro','tab-reg','tab-chat'].forEach((id,i)=>{
+        el(id).classList.toggle('active', i===idx-1);
+      });
+    }
+    function gotoPage(idx){
+      if(currentPage===idx) return;
+      const from = el('page'+currentPage);
+      const to   = el('page'+idx);
+      from.classList.add('slide-exit');
+      setTimeout(()=>{ from.classList.add('hidden'); from.classList.remove('active'); }, 10);
+      to.classList.remove('hidden');
+      to.classList.add('slide-enter');
+      to.classList.add('active');
+      setTimeout(()=>{ from.classList.remove('slide-exit'); to.classList.remove('slide-enter'); }, 380);
+      currentPage = idx;
+      activateTab(idx);
+    }
+
+    // ============================
+    // Register + Users list
+    // ============================
+    function registerUser(){
+      const username = el('username').value.trim();
+      const nickname = el('nickname').value.trim();
+      if(!username || !nickname) return alert('Isi semua data');
+      me = { username, nickname };
+      saveMe();
+      // Simpan/Update user list di DB
+      usersRef.child(username).set({ username, nickname })
+        .then(()=>{
+          el('meLabel').textContent = `${nickname} (@${username})`;
+          setupMessaging();
+          loadPublic();
+          loadUsersUI();
+          gotoPage(3);
+        });
+    }
+
+    function loadUsersUI(){
+      // build stories avatars & dm list
+      const stories = el('storiesBar');
+      const dmPeople = el('dmPeople');
+      const dmList = el('dmList');
+      usersRef.on('value', snap=>{
+        stories.innerHTML=''; dmPeople.innerHTML=''; dmList.innerHTML='';
+        snap.forEach(ch=>{
+          const u = ch.val();
+          // avatar bubble
+          const av = document.createElement('div');
+          av.className='avatar';
+          av.textContent=(u.nickname||u.username).substring(0,1).toUpperCase();
+          av.title=`${u.nickname} (@${u.username})`;
+          av.onclick=()=>openDM(u.username, u.nickname);
+          stories.appendChild(av.cloneNode(true));
+          dmPeople.appendChild(av);
+          if(!me || u.username===me.username) return; // skip self for list item
+          const row = document.createElement('div');
+          row.className='dmItem';
+          row.onclick=()=>openDM(u.username, u.nickname);
+          const av2 = document.createElement('div'); av2.className='avatar'; av2.textContent=(u.nickname||u.username).substring(0,1).toUpperCase();
+          const txt = document.createElement('div');
+          txt.innerHTML=`<div class='dmName'>${u.nickname} (@${u.username})</div><div class='dmPreview' id='preview-${u.username}'>Mulai percakapan</div>`;
+          row.appendChild(av2); row.appendChild(txt);
+          dmList.appendChild(row);
+          // preview last message per thread
+          if(me){
+            const tid = threadId(me.username, u.username);
+            db.ref('privates/'+tid).limitToLast(1).on('child_added', s=>{
+              const m=s.val();
+              const p = el('preview-'+u.username); if(p) p.textContent=(m.from===me.username?'Kamu: ':'')+(m.text||'');
+            });
+          }
+        });
+      });
+    }
+
+    // ============================
+    // PUBLIC CHAT (CRUD + Reply)
+    // ============================
+    function loadPublic(){
+      if(publicRef) publicRef.off();
+      publicRef = db.ref('messages');
+      const list = el('publicList');
+      publicRef.on('value', snap=>{
+        list.innerHTML='';
+        const myU = me?.username;
+        snap.forEach(ch=>{
+          const m = ch.val();
+          const isMe = m.sender===myU;
+          const b = document.createElement('div');
+          b.className = 'bubble '+(isMe?'me':'other');
+          b.innerHTML = `
+            ${m.reply?`<div class="reply"><b>${m.reply.nickname}</b>: ${escapeHTML(m.reply.text||'')}</div>`:''}
+            <div><b style="cursor:pointer" onclick="openDM('${m.sender}','${m.nickname}')">${m.nickname}</b>: ${escapeHTML(m.text||'')}</div>
+            <div class="meta">${fmtTime(m.time)}<span>•</span><span>@${m.sender}</span></div>
+            <div class="actions">
+              <a onclick="setReply('${ch.key}', '${m.nickname}', '${sanitizeForAttr(m.text)}')">Balas</a>
+              ${isMe?`<a onclick=\"editPublic('${ch.key}', '${sanitizeForAttr(m.text)}')\">Edit</a><a onclick=\"delPublic('${ch.key}')\">Hapus</a>`:''}
+              <a onclick="openDM('${m.sender}','${m.nickname}')">Private</a>
+            </div>
+          `;
+          list.appendChild(b);
+        });
+        list.scrollTop = list.scrollHeight;
+      });
+    }
+
+    function escapeHTML(str){ return (str||'').replace(/[&<>"']/g, s=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[s])); }
+    function sanitizeForAttr(str){ return (str||'').replace(/['"\]/g, s=>({"'":"&#39;","\"":"&quot;","\":"\\"}[s])); }
+
+    function setReply(key, nickname, text){
+      replyTo = { key, nickname, text };
+      el('replyBar').classList.remove('hidden');
+      el('replyBar').innerHTML = `<div style="display:flex; justify-content:space-between; gap:8px">
+        <div><b>Membalas ${escapeHTML(nickname)}</b><div style="opacity:.8">${escapeHTML(text||'')}</div></div>
+        <a style="cursor:pointer;color:#c00;font-weight:700" onclick="clearReply()">×</a>
+      </div>`;
+      el('publicInput').focus();
+    }
+    function clearReply(){ replyTo=null; el('replyBar').classList.add('hidden'); el('replyBar').innerHTML=''; }
+
+    function sendPublic(){
+      const input = el('publicInput');
+      const text = input.value.trim();
+      if(!text || !me) return;
+      const key = db.ref().child('messages').push().key;
+      const payload = { sender: me.username, nickname: me.nickname, text, time: Date.now() };
+      if(replyTo){ payload.reply = { key: replyTo.key, nickname: replyTo.nickname, text: replyTo.text }; }
+      db.ref('messages/'+key).set(payload).then(()=>{ input.value=''; clearReply(); });
+    }
+
+    function editPublic(key, oldText){
+      const text = prompt('Edit pesan:', oldText||'');
+      if(text===null) return;
+      db.ref('messages/'+key).update({ text });
+    }
+    function delPublic(key){ if(confirm('Hapus pesan ini?')) db.ref('messages/'+key).remove(); }
+
+    // ============================
+    // PRIVATE (DM)
+    // ============================
+    function switchRoom(which){
+      el('sub-public').classList.toggle('active', which==='public');
+      el('sub-private').classList.toggle('active', which==='private');
+      el('publicChat').classList.toggle('hidden', which!=='public');
+      el('privateChat').classList.toggle('hidden', which!=='private');
+    }
+
+    function pickDM(username){ if(!username){ currentDM=null; clearDMView(); return; } openDM(username); }
+
+    function openDM(username, nickname){
+      if(!me || username===me.username) return;
+      currentDM = username;
+      switchRoom('private');
+      loadDM();
+    }
+
+    function dmPath(){ if(!me || !currentDM) return null; return 'privates/'+threadId(me.username, currentDM); }
+
+    function clearDMView(){ el('privateList').innerHTML=''; }
+
+    function loadDM(){
+      const path = dmPath(); if(!path) return;
+      if(privateRef) privateRef.off();
+      privateRef = db.ref(path);
+      const list = el('privateList');
+      privateRef.on('value', snap=>{
+        list.innerHTML='';
+        snap.forEach(ch=>{
+          const m = ch.val();
+          const isMe = m.from===me.username;
+          const b = document.createElement('div');
+          b.className = 'bubble '+(isMe?'me':'other');
+          b.innerHTML = `
+            <div>${escapeHTML(m.text||'')}</div>
+            <div class="meta">${fmtTime(m.time)}<span>•</span><span>${isMe?me.nickname: (m.fromNick||m.from)}</span></div>
+          `;
+          list.appendChild(b);
+        });
+        list.scrollTop = list.scrollHeight;
+      });
+    }
+
+    function sendPrivate(){
+      if(!me || !currentDM) return alert('Pilih penerima dulu');
+      const input = el('privateInput');
+      const text = input.value.trim();
+      if(!text) return;
+      const p = dmPath();
+      const key = db.ref().child(p).push().key;
+      db.ref(p+'/'+key).set({ from: me.username, fromNick: me.nickname, to: currentDM, text, time: Date.now() })
+        .then(()=>{ input.value=''; });
+    }
+
+    // ============================
+    // Notifikasi API (Web Notifications) untuk DM
+    // ============================
+    function watchIncomingDMs(){
+      db.ref('privates').on('child_added', threadSnap=>{
+        const id = threadSnap.key || '';
+        if(!me) return;
+        const parts = id.split('_');
+        if(!parts.includes(me.username)) return; // bukan thread saya
+        db.ref('privates/'+id).limitToLast(1).on('child_added', msgSnap=>{
+          const m = msgSnap.val();
+          if(m && m.to===me.username && m.from!==me.username){
+            notify(`Pesan dari ${m.fromNick||m.from}`, m.text);
+          }
+        });
+      });
+    }
+
+    function setupMessaging(){
+      if(!('Notification' in window)) return;
+      if(Notification.permission!=='granted'){
+        Notification.requestPermission();
+      }
+      // Optional: FCM (butuh service worker terpisah)
+      if(messaging && messaging.getToken){
+        try{
+          messaging.requestPermission && messaging.requestPermission();
+          messaging.getToken().then(tok=>{ if(me) db.ref('users/'+me.username).update({ fcm: tok||null }); });
+        }catch(e){ /* noop */ }
+      }
+      watchIncomingDMs();
+    }
+
+    // ============================
+    // Quick UX helpers
+    // ============================
+    document.addEventListener('keydown', (e)=>{
+      if(currentPage===3 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length===1){
+        const t = document.activeElement;
+        if(!(t && (t.tagName==='INPUT' || t.tagName==='TEXTAREA'))){ el('publicInput').focus(); }
+      }
+    });
+
+    // Auto-skip login if already registered
+    document.addEventListener('DOMContentLoaded', ()=>{
+      const saved = loadMe();
+      if(saved){
+        me = saved;
+        el('meLabel').textContent = `${me.nickname} (@${me.username})`;
+        setupMessaging();
+        loadPublic();
+        loadUsersUI();
+        gotoPage(3);
+      }
+    });
+  </script>  <!--
+    OPSIONAL (untuk Push Background pakai FCM):
+    Buat file baru bernama: firebase-messaging-sw.js di root yang sama, isi:
+
+    importScripts('https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js');
+    importScripts('https://www.gstatic.com/firebasejs/8.10.1/firebase-messaging.js');
+    firebase.initializeApp({
+      apiKey: "AIzaSyB_1FfccKqXdet00LJyYLY7K4FenvgerhU",
+      authDomain: "webku-bf4dd.firebaseapp.com",
+      projectId: "webku-bf4dd",
+      messagingSenderId: "873622953345",
+      appId: "1:873622953345:web:50b0dcfc58b27b9b1c5c80"
+    });
+    const messaging = firebase.messaging();
+    messaging.setBackgroundMessageHandler(function(payload){
+      const n = payload && payload.notification || {}; 
+      return self.registration.showNotification(n.title || 'Pesan baru', { body: n.body||'', icon: n.icon||'' });
+    });
+  --></body>
+</html>
